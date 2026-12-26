@@ -1,0 +1,183 @@
+package options;
+
+import openfl.utils.Assets;
+import flixel.FlxBasic;
+
+class LanguageSubState extends MusicBeatSubstate
+{
+	#if TRANSLATIONS_ALLOWED
+	var grpLanguages:FlxTypedGroup<FlxBasic> = new FlxTypedGroup<FlxBasic>();
+	var languages:Array<String> = [];
+	var displayLanguages:Map<String, String> = [];
+	var curSelected:Int = 0;
+	public function new()
+	{
+		controls.isInSubstate = true;
+		super();
+
+		var bg = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
+		bg.color = 0xFFea71fd;
+		bg.antialiasing = ClientPrefs.data.antialiasing;
+		bg.setGraphicSize(Std.int(bg.width * 1.175));
+		bg.screenCenter();
+		add(bg);
+		add(grpLanguages);
+
+		languages.push(ClientPrefs.defaultData.language); //English (US)
+		displayLanguages.set(ClientPrefs.defaultData.language, Language.defaultLangName);
+		var directories:Array<String> = Mods.directoriesWithFile(Paths.getSharedPath(), 'data/');
+		if (!directories.contains('assets/shared/data/') && sys.FileSystem.exists('assets/shared/data/'))
+			directories.push('assets/shared/data/');
+		for (directory in directories)
+		{
+			for (file in NativeFileSystem.readDirectory(directory))
+			{
+				if(file.toLowerCase().endsWith('.lang'))
+				{
+					var langFile:String = file.substring(0, file.length - '.lang'.length).trim();
+					if(!languages.contains(langFile))
+						languages.push(langFile);
+
+					if(!displayLanguages.exists(langFile))
+					{
+						var path:String = '$directory/$file';
+						var txt:String = NativeFileSystem.getContent(path);
+
+						var id:Int = txt.indexOf('\n');
+						if(id > 0) //language display name shouldnt be an empty string or null
+						{
+							var name:String = txt.substr(0, id).trim();
+							if(!name.contains(':')) displayLanguages.set(langFile, name);
+						}
+						else if(txt.trim().length > 0 && !txt.contains(':')) displayLanguages.set(langFile, txt.trim());
+					}
+				}
+			}
+		}
+
+		languages.sort(function(a:String, b:String)
+		{
+			a = (displayLanguages.exists(a) ? displayLanguages.get(a) : a).toLowerCase();
+			b = (displayLanguages.exists(b) ? displayLanguages.get(b) : b).toLowerCase();
+			if (a < b) return -1;
+			else if (a > b) return 1;
+			return 0;
+		});
+
+		//trace(ClientPrefs.data.language);
+		curSelected = languages.indexOf(ClientPrefs.data.language);
+		if(curSelected < 0)
+		{
+			//trace('Language not found: ' + ClientPrefs.data.language);
+			ClientPrefs.data.language = ClientPrefs.defaultData.language;
+			curSelected = Std.int(Math.max(0, languages.indexOf(ClientPrefs.data.language)));
+		}
+
+		for (num => lang in languages)
+		{
+			var name:String = displayLanguages.get(lang);
+			if(name == null) name = lang;
+
+			if (Language.isChinese())
+			{
+				var txt:FlxText = new FlxText(0, 300, FlxG.width, name, 42);
+				txt.setFormat(Paths.font('future.ttf'), 42, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+				txt.borderSize = 2.4;
+				txt.ID = num;
+				txt.scrollFactor.set();
+				grpLanguages.add(txt);
+			}
+			else
+			{
+				var text:Alphabet = new Alphabet(0, 300, name, true);
+				text.isMenuItem = true;
+				text.targetY = num;
+				text.changeX = false;
+				text.distancePerItem.y = 100;
+				if(languages.length < 7)
+				{
+					text.changeY = false;
+					text.screenCenter(Y);
+					text.y += (100 * (num - (languages.length / 2))) + 45;
+				}
+				text.screenCenter(X);
+				grpLanguages.add(text);
+			}
+		}
+		layoutLanguageList();
+		changeSelected();
+
+		#if TOUCH_CONTROLS_ALLOWED
+        addTouchPad('LEFT_FULL', 'A_B');
+		#end
+	}
+
+	var changedLanguage:Bool = false;
+	override function update(elapsed:Float)
+	{
+		super.update(elapsed);
+
+		var mult:Int = (FlxG.keys.pressed.SHIFT) ? 4 : 1;
+		if(controls.UI_UP_P)
+			changeSelected(-1 * mult);
+		if(controls.UI_DOWN_P)
+			changeSelected(1 * mult);
+		if(FlxG.mouse.wheel != 0)
+			changeSelected(FlxG.mouse.wheel * mult);
+
+		if(controls.BACK)
+		{
+			if(changedLanguage)
+			{
+				FlxTransitionableState.skipNextTransIn = true;
+				FlxTransitionableState.skipNextTransOut = true;
+				MusicBeatState.resetState();
+			}
+			else close();
+			controls.isInSubstate = false;
+			FlxG.sound.play(Paths.sound('cancelMenu'));
+		}
+
+		if(controls.ACCEPT)
+		{
+			FlxG.sound.play(Paths.sound('confirmMenu'), 0.6);
+			ClientPrefs.data.language = languages[curSelected];
+			//trace(ClientPrefs.data.language);
+			ClientPrefs.saveSettings();
+			Language.reloadPhrases();
+			changedLanguage = true;
+		}
+	}
+
+	function layoutLanguageList():Void
+	{
+		if (!Language.isChinese()) return;
+		var count:Int = grpLanguages.members.length;
+		for (num => item in grpLanguages.members)
+		{
+			if (item is FlxText)
+			{
+				var txt:FlxText = cast item;
+				txt.y = FlxG.height / 2 + (num - curSelected) * 86 - 30;
+				txt.alpha = (num == curSelected) ? 1 : 0.55;
+			}
+		}
+	}
+
+	function changeSelected(change:Int = 0)
+	{
+		curSelected = FlxMath.wrap(curSelected + change, 0, languages.length-1);
+		for (num => item in grpLanguages)
+		{
+			if (item is Alphabet)
+			{
+				var lang:Alphabet = cast item;
+				lang.targetY = num - curSelected;
+				lang.alpha = (num == curSelected) ? 1 : 0.6;
+			}
+		}
+		layoutLanguageList();
+		FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
+	}
+	#end
+}
