@@ -70,6 +70,9 @@ class NativeApplication
 	private var parent:Application;
 	private var toggleFullscreen:Bool;
 
+	// [RSlice] present 合并状态: 每个窗口上次交换缓冲的时间/最小交换间隔/刷新率复查时间(ms)
+	private var __rsliceFlipState = new Map<Window, {last:Float, interval:Float, checked:Float}>();
+
 	private static function __init__()
 	{
 		#if (lime_cffi && !macro)
@@ -419,7 +422,14 @@ class NativeApplication
 
 						if (!window.onRender.canceled)
 						{
-							window.__backend.contextFlip();
+							// [RSlice] present 合并: 显示刷新率远低于无上限逻辑帧率时, 每秒数百上千次
+							// swap / WindowServer 合成会把系统(尤其 OBS 录屏)压垮, 表现为帧率暴跌且
+							// 可见画面掉到 ~50Hz 抖动。这里按显示刷新周期(留 10% 余量)限制真正交换
+							// 缓冲的频率; 其余帧照常完整渲染, 只是不重复送显。
+							if (__rsliceCanFlip(window))
+							{
+								window.__backend.contextFlip();
+							}
 						}
 					}
 
@@ -452,6 +462,39 @@ class NativeApplication
 					}
 			}
 		}
+	}
+
+	// [RSlice] present 合并: 返回当前帧是否应该交换缓冲
+	private function __rsliceCanFlip(window:Window):Bool
+	{
+		var state = __rsliceFlipState.get(window);
+		if (state == null)
+		{
+			state = {last: 0.0, interval: 0.0, checked: 0.0};
+			__rsliceFlipState.set(window, state);
+		}
+		var now:Float = System.getTimer();
+		if (state.interval <= 0.0 || now - state.checked > 2000.0)
+		{
+			state.checked = now;
+			var rate:Int = 0;
+			try
+			{
+				var mode = window.displayMode;
+				if (mode != null) rate = mode.refreshRate;
+			}
+			catch (e:Dynamic) {}
+			if (rate <= 0) rate = 60;
+			if (rate > 240) rate = 240;
+			// 留 10% 余量: 保证每个 vsync 前都有新帧送显
+			state.interval = 1000.0 / rate * 0.9;
+		}
+		if (state.last > 0.0 && now - state.last < state.interval)
+		{
+			return false;
+		}
+		state.last = now;
+		return true;
 	}
 
 	private function handleSensorEvent():Void
