@@ -135,6 +135,26 @@ class WeekData {
 				}
 			}
 		}
+
+		// [RSlice] CNE (Codename Engine) 模组兼容：加载 CNE 周 XML / freeplaySonglist.txt
+		if (isStoryMode != true)
+		{
+			for (mod in backend.cne.CNECompat.getEnabledCNEMods())
+			{
+				var cneWeeks = backend.cne.CNEWeek.loadModWeeks(mod);
+				for (entry in cneWeeks)
+				{
+					if (weeksLoaded.exists(entry.id)) continue;
+					var weekFile:WeekData = new WeekData(entry.weekFile, entry.id);
+					weekFile.folder = mod;
+					if (!weekFile.hideFreeplay)
+					{
+						weeksLoaded.set(entry.id, weekFile);
+						weeksList.push(entry.id);
+					}
+				}
+			}
+		}
 		#end
 	}
 

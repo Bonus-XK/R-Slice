@@ -99,7 +99,13 @@ class FreeplaySongData extends SngCapsuleData
 			currentDifficulty = songDifficulties[0]; // TODO
 		}
 
-		songStartingBpm = BPMCache.instance.getBPM(sngDataPath, fileSngName);
+		// [RSlice] CNE 模组兼容：优先读取 CNE 歌曲 meta.json 的 BPM
+		var cneBpm:Float = 0;
+		#if sys
+		if (backend.cne.CNECompat.isCurrentModCNE())
+			cneBpm = backend.cne.CNEChart.getMetaBpm(this.folder, fileSngName);
+		#end
+		songStartingBpm = cneBpm > 0 ? Math.round(cneBpm) : BPMCache.instance.getBPM(sngDataPath, fileSngName);
 
 		// this.songStartingBpm = songDifficulty.getStartingBPM();
 		// this.songName = songDifficulty.songName;

@@ -72,6 +72,22 @@ class Character extends FlxSprite
 	public var hasMissAnimations:Bool = false;
 	public var vocalsFile:String = '';
 
+	// [RSlice] CNE (Codename Engine) 脚本兼容字段/方法
+	public var centeredCamera:Bool = false;
+	public var lastAnimContext:Dynamic = null;
+	public var iconColor:Null<Int> = null;
+	public var cameraOffset:FlxPoint = FlxPoint.get(0, 0);
+
+	public function getIcon():String
+		return healthIcon;
+
+	public function getCameraPosition():FlxPoint
+	{
+		var mid = getMidpoint();
+		return FlxPoint.get(mid.x + (isPlayer ? -100 : 150) + cameraPosition[0] + cameraOffset.x,
+			mid.y - 100 + cameraPosition[1] + cameraOffset.y);
+	}
+
 	//Used on Character Editor
 	public var imageFile:String = '';
 	public var jsonScale:Float = 1;
@@ -102,6 +118,31 @@ class Character extends FlxSprite
 		animOffsets = [];
 		curCharacter = character;
 		var characterPath:String = 'characters/$character.json';
+
+		// [RSlice] CNE 模组兼容：当前 mod 为 CNE 且存在 data/characters/<name>.xml 时优先使用 CNE 角色
+		#if sys
+		var cneCharXml = backend.cne.CNECharacter.findCharacterXml(character);
+		if (cneCharXml != null)
+		{
+			try
+			{
+				var cneCharData = backend.cne.CNECharacter.toCharacterFile(cneCharXml, character, isPlayer);
+				if (cneCharData != null)
+				{
+					loadCharacterFile(cneCharData);
+					skipDance = false;
+					hasMissAnimations = hasAnimation('singLEFTmiss') || hasAnimation('singDOWNmiss') || hasAnimation('singUPmiss') || hasAnimation('singRIGHTmiss');
+					recalculateDanceIdle();
+					dance();
+					return;
+				}
+			}
+			catch (e:Dynamic)
+			{
+				trace('Error loading CNE character file of "$character": $e');
+			}
+		}
+		#end
 
 		var path:String = Paths.getPath(characterPath, TEXT);
 		if (!NativeFileSystem.exists(path))
@@ -348,16 +389,18 @@ class Character extends FlxSprite
 		}
 	}
 
-	public function playAnim(AnimName:String, Force:Bool = false, Reversed:Bool = false, Frame:Int = 0):Void
+	public function playAnim(AnimName:String, Force:Bool = false, Reversed:Dynamic = false, Frame:Int = 0):Void
 	{
 		specialAnim = false;
+		var rev:Bool = (Reversed == true);
+		lastAnimContext = Reversed;
 		if(!isAnimateAtlas)
 		{
-			animation?.play(AnimName, Force, Reversed, Frame);
+			animation?.play(AnimName, Force, rev, Frame);
 		}
 		else
 		{
-			atlas?.anim?.play(AnimName, Force, Reversed, Frame);
+			atlas?.anim?.play(AnimName, Force, rev, Frame);
 			atlas?.update(0);
 		}
 		_lastPlayedAnimation = AnimName;

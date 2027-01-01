@@ -197,6 +197,24 @@ class Song
 			return PartsChart.loadCombo(jsonInput, folder);
 		}
 
+		#if sys
+		// [RSlice] CNE 模组兼容：CNE 谱面事件已在 tryLoadSong 内合并，避免误读 RSlice 的 events.json
+		if (jsonInput == 'events' && backend.cne.CNECompat.isCurrentModCNE()
+			&& backend.cne.CNEChart.findSongFolder(Mods.currentModDirectory, folder) != null)
+		{
+			_lastPath = '';
+			return null;
+		}
+
+		// [RSlice] CNE 模组兼容：优先尝试 CNE 布局 songs/<song>/charts/<diff>.json (+ meta.json/events.json)
+		var cneSwag:SwagSong = backend.cne.CNEChart.tryLoadSong(jsonInput, folder);
+		if (cneSwag != null)
+		{
+			_lastPath = backend.cne.CNEChart.lastChartPath;
+			return cneSwag;
+		}
+		#end
+
 		_lastPath = resolveChartPath(jsonInput, folder);
 
 		if (ChartCodec.isPackedPath(_lastPath))

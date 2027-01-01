@@ -357,38 +357,63 @@ class Main extends Sprite
 		});
 
 		#if sys
+		if (Sys.getEnv("RSLICE_TEST_MAXIMIZED") == "1")
+		{
+			try
+			{
+				FlxG.stage.window.maximized = true;
+			}
+			catch (e:Dynamic) {}
+		}
+		if (Sys.getEnv("RSLICE_TEST_SHOT") != null && Sys.getEnv("RSLICE_TEST_SHOT") != "")
+		{
+			// 临时自检: 运行 N 秒后用游戏内 readPixels 截图(不依赖系统录屏权限)
+			var shotDelay:Float = Std.parseFloat(Sys.getEnv("RSLICE_TEST_SHOT"));
+			if (shotDelay > 0)
+			{
+				var shotStart:Float = backend.HRTime.seconds();
+				var shotDone:Bool = false;
+				FlxG.signals.postUpdate.add(function()
+				{
+					if (shotDone) return;
+					if (backend.HRTime.seconds() - shotStart >= shotDelay)
+					{
+						shotDone = true;
+						try
+						{
+							if (backend.ScreenshotPlugin.instance != null)
+							{
+								backend.ScreenshotPlugin.instance.capture();
+								Sys.println("TEST_SHOT: captured");
+							}
+							else Sys.println("TEST_SHOT: no instance");
+						}
+						catch (e:Dynamic) Sys.println("TEST_SHOT err: " + e);
+					}
+				});
+			}
+		}
 		// [RSlice uncap] 可选的真实逻辑帧率日志: 仅当环境变量 RSLICE_FPS_LOG=1 时启用。
 		// 用墙钟统计 FlxG.signals.postUpdate 触发次数,不受 DebugDisplay 环形缓冲容量影响。
 		if (Sys.getEnv("RSLICE_FPS_LOG") == "1")
 		{
 			var frames:Int = 0;
-			var lastNow:Float = haxe.Timer.stamp();
-			var winStart:Float = lastNow;
-			var worstDt:Float = 0.0;
-			var worstPos:Float = 0.0;
-			var worstState:String = "";
+			var winStart:Float = backend.HRTime.seconds();
+			var lastT:Float = winStart;
+			var worst:Float = 0;
 			FlxG.signals.postUpdate.add(function()
 			{
-				var now = haxe.Timer.stamp();
+				var now = backend.HRTime.seconds();
+				var d = now - lastT;
+				lastT = now;
+				if (d > worst) worst = d;
 				frames++;
-				var dt:Float = now - lastNow;
-				lastNow = now;
-				if (dt > worstDt)
-				{
-					worstDt = dt;
-					worstPos = backend.Conductor.songPosition;
-					var stName:String = Type.getClassName(Type.getClass(FlxG.state));
-					if (stName == null) stName = "?";
-					else stName = stName.split(".").pop();
-					worstState = stName;
-				}
 				var elapsed = now - winStart;
 				if (elapsed >= 2.0)
 				{
-					Sys.println("FPS_LOG: " + Math.round(frames / elapsed)
-						+ " worst=" + Math.round(worstDt * 1000) + "ms@pos=" + Math.round(worstPos) + "(" + worstState + ")");
+					Sys.println("FPS_LOG: fps=" + Math.round(frames / elapsed) + " worst=" + Math.round(worst * 1000) + "ms");
+					worst = 0;
 					frames = 0;
-					worstDt = 0.0;
 					winStart = now;
 				}
 			});
@@ -404,33 +429,62 @@ class Main extends Sprite
 			var accUpd:Float = 0;
 			var accDraw:Float = 0;
 			var accRender:Float = 0;
-			var accWait:Float = 0;
+			var accFlip:Float = 0;
+			var accLimeUpd:Float = 0;
+			var wUpd:Float = 0;
+			var wDraw:Float = 0;
+			var wRender:Float = 0;
+			var wFlip:Float = 0;
+			var wLimeUpd:Float = 0;
 			var tUpd:Float = 0;
 			var tDraw:Float = 0;
 			var tPostDraw:Float = 0;
 			var tPrevRenderEnd:Float = 0;
-			var winStart:Float = haxe.Timer.stamp();
+			var tLimeUpd:Float = 0;
+			var winStart:Float = backend.HRTime.seconds();
+			try
+			{
+				FlxG.stage.application.onUpdate.add(function(_)
+				{
+					var n = backend.HRTime.seconds();
+					if (tPrevRenderEnd > 0)
+					{
+						var d = n - tPrevRenderEnd;
+						accFlip += d;
+						if (d > wFlip) wFlip = d;
+					}
+					tLimeUpd = n;
+				});
+			}
+			catch (e:Dynamic) {}
 			FlxG.signals.preUpdate.add(function()
 			{
-				tUpd = haxe.Timer.stamp();
-				if (tPrevRenderEnd > 0) accWait += tUpd - tPrevRenderEnd;
+				tUpd = backend.HRTime.seconds();
+				if (tLimeUpd > 0)
+				{
+					var d = tUpd - tLimeUpd;
+					accLimeUpd += d;
+					if (d > wLimeUpd) wLimeUpd = d;
+				}
 			});
 			FlxG.signals.postUpdate.add(function()
 			{
-				var n = haxe.Timer.stamp();
-				accUpd += n - tUpd;
+				var n = backend.HRTime.seconds();
+				var d = n - tUpd;
+				accUpd += d;
+				if (d > wUpd) wUpd = d;
 				tUpd = n;
 			});
 			FlxG.signals.preDraw.add(function()
 			{
-				var n = haxe.Timer.stamp();
-				accDraw += n - tUpd;
-				tDraw = n;
+				tDraw = backend.HRTime.seconds();
 			});
 			FlxG.signals.postDraw.add(function()
 			{
-				var n = haxe.Timer.stamp();
-				accDraw += n - tDraw;
+				var n = backend.HRTime.seconds();
+				var d = n - tDraw;
+				accDraw += d;
+				if (d > wDraw) wDraw = d;
 				tPostDraw = n;
 			});
 			// lime 窗口 onRender 在 OpenFL Stage 完成 ENTER_FRAME 与 GL 渲染/交换之后触发
@@ -438,16 +492,27 @@ class Main extends Sprite
 			{
 				FlxG.stage.application.window.onRender.add(function(_)
 				{
-					var n = haxe.Timer.stamp();
-					if (tPostDraw > 0) accRender += n - tPostDraw;
+					var n = backend.HRTime.seconds();
+					if (tPostDraw > 0)
+					{
+						var d = n - tPostDraw;
+						accRender += d;
+						if (d > wRender) wRender = d;
+					}
 					tPrevRenderEnd = n;
 					frames++;
 					var elapsed:Float = n - winStart;
 					if (elapsed >= 2.0)
 					{
+						var w = FlxG.stage.window;
 						Sys.println("PROF: fps=" + Math.round(frames / elapsed)
 							+ " upd=" + (accUpd * 1000.0 / frames) + "ms draw=" + (accDraw * 1000.0 / frames)
-							+ "ms render=" + (accRender * 1000.0 / frames) + "ms wait=" + (accWait * 1000.0 / frames) + "ms");
+							+ "ms render=" + (accRender * 1000.0 / frames)
+							+ "ms flip=" + (accFlip * 1000.0 / frames) + "ms onupd=" + (accLimeUpd * 1000.0 / frames) + "ms"
+							+ " | worst upd=" + (wUpd * 1000.0) + " draw=" + (wDraw * 1000.0) + " render=" + (wRender * 1000.0)
+							+ " flip=" + (wFlip * 1000.0) + " onupd=" + (wLimeUpd * 1000.0) + "ms"
+							+ " | win=" + w.width + "x" + w.height + "@" + w.scale + " stage=" + FlxG.stage.stageWidth + "x" + FlxG.stage.stageHeight
+							+ " flx=" + FlxG.width + "x" + FlxG.height + " max=" + w.maximized + " fs=" + w.fullscreen);
 						#if LUA_ALLOWED
 						try
 						{
@@ -488,7 +553,8 @@ class Main extends Sprite
 						}
 						catch (e:Dynamic) { Sys.println("LUAPROF ERR: " + e); }
 						#end
-						frames = 0; accUpd = 0; accDraw = 0; accRender = 0; accWait = 0; winStart = n;
+						frames = 0; accUpd = 0; accDraw = 0; accRender = 0; accFlip = 0; accLimeUpd = 0;
+						wUpd = 0; wDraw = 0; wRender = 0; wFlip = 0; wLimeUpd = 0; winStart = n;
 					}
 				});
 			}

@@ -76,12 +76,22 @@ class StageData {
 	}
 
 	public static function getStageFile(stage:String):StageFile {
+		// [RSlice] CNE 模组兼容：当前 mod 为 CNE 且存在 data/stages/<stage>.xml 时优先使用 CNE 舞台
+		#if sys
+		var cneStageXml = backend.cne.CNEStage.findStageXml(stage);
+		if (cneStageXml != null)
+		{
+			var cneStage = backend.cne.CNEStage.toStageFile(cneStageXml, stage);
+			if (cneStage != null) return cneStage;
+		}
+		#end
 		try
 		{
 			var path:String = Paths.getPath('stages/' + stage + '.json', TEXT, null, true);
 			if(NativeFileSystem.exists(path))
 				return cast tjson.TJSON.parse(NativeFileSystem.getContent(path));
 		}
+		catch (e:Dynamic) {}
 		return dummy();
 	}
 
@@ -186,7 +196,8 @@ class StageData {
 					if(data.scale != null && (data.scale[0] != 1.0 || data.scale[1] != 1.0))
 					{
 						spr.scale.set(data.scale[0], data.scale[1]);
-						spr.updateHitbox();
+						// [RSlice] CNE 舞台：FunkinSprite 的 scale 不调用 updateHitbox，避免脚本再次缩放时锚点错位
+						if(data.cneNoHitbox != true) spr.updateHitbox();
 					}
 					spr.scrollFactor.set(data.scroll[0], data.scroll[1]);
 					spr.color = CoolUtil.colorFromString(data.color);

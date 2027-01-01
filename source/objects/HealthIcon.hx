@@ -23,6 +23,12 @@ class HealthIcon extends FlxSprite
 	}
 
 	private var iconOffsets:Array<Float> = [0, 0];
+	// [RSlice] CNE 脚本兼容别名
+	public function setIcon(char:String, ?allowGPU:Bool = true):Void
+	{
+		changeIcon(char, allowGPU);
+	}
+
 	public function changeIcon(char:String, ?allowGPU:Bool = true) {
 		if(this.char != char) {
 			var name:String = 'icons/' + char;

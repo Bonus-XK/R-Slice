@@ -92,6 +92,13 @@ class GraphicsSettingsSubState extends BaseOptionsMenu
 			BOOL);
 		option.onChange = onChangeUncapFramerate;
 		addOption(option);
+
+		var option:Option = new Option('High-DPI Render',
+			"If checked, renders at native Retina/HiDPI resolution (sharper, but ~4x heavier fill/present cost).\nUncheck for 1x performance mode: slightly softer image, much higher FPS, especially when the window is maximized or while recording.\nRequires a restart.",
+			'highDPIRender',
+			BOOL);
+		option.onChange = ClientPrefs.applyHighDPIRenderMode;
+		addOption(option);
 		#end
 
 		super();

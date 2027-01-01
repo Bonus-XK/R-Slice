@@ -76,6 +76,10 @@ class InitState extends MusicBeatState
 		trace("Init plugins:");
 		//* FIRST INIT! iNITIALISE IMPORTED PLUGINS
 		ScreenshotPlugin.initialize();
+		// [RSlice] CNE (Codename Engine) 模组脚本宿主：加载 data/global.hx 并挂载全局回调
+		#if sys
+		backend.cne.script.CNEScriptHost.init();
+		#end
 		#if android
 		//* This is only for the 3.3 version
 		var path = Path.join([lime.system.System.applicationStorageDirectory,backend.CoolUtil.getSavePath(),"funkin.sol"]);

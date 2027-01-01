@@ -158,6 +158,9 @@ class PlayState extends MusicBeatState
 	/** [RSlice] 侧边栏 Hits：玩家 + 对手全部已命中音符的密度加权数（与 Total 同口径） */
 	private var chartNotesHit:Float = 0;
 	private var botRatingRecalcAt:Float = 0;
+	private var botScoreTextAt:Float = 0;
+	/** [RSlice] 上一逻辑帧的 song-time 推进量(ms)，用于 bot 选择离目标最近的一帧命中，不篡改真实判定 */
+	private var botFrameEst:Float = 0;
 	private var chartRawNotes:Float = 0;
 	private var chartClusterCount:Int = 0;
 	private var chartPartCount:Int = 0;
@@ -316,10 +319,6 @@ class PlayState extends MusicBeatState
 			CacheSystem.clearUnusedMemory();
 		}
 		#end
-		#if cpp
-		cpp.vm.Gc.run(true);
-		#end
-		
 		if (nextReloadAll)
 		{
 			CacheSystem.clearUnusedMemory();
@@ -776,6 +775,11 @@ class PlayState extends MusicBeatState
 		hitbox.onButtonUp.add(onHintRelease);
 		#end
 
+		#if sys
+		// [RSlice] CNE 脚本层：在开始倒计时前加载 state/stage/song/event 脚本并触发 create/postCreate
+		backend.cne.script.CNEScriptHost.onPlayStateCreate(this);
+		#end
+
 		startCallback();
 		RecalculateRating(false, false);
 
@@ -822,6 +826,11 @@ class PlayState extends MusicBeatState
 
 		if (eventNotes.length < 1)
 			checkEventNote();
+
+		#if sys
+		// [RSlice] CNE 脚本层：PlayState.create 整体结束后触发 postCreate（对应 CNE createPost）
+		backend.cne.script.CNEScriptHost.onPlayStatePostCreate(this);
+		#end
 	}
 
 	function set_songSpeed(value:Float):Float
@@ -1214,6 +1223,12 @@ class PlayState extends MusicBeatState
 			return false;
 		}
 
+		#if sys
+		// [RSlice] CNE 脚本层：onStartCountdown(event) 可取消倒计时（如先播过场）
+		if (backend.cne.script.CNEScriptHost.onStartCountdown(this))
+			return false;
+		#end
+
 		seenCutscene = true;
 		inCutscene = false;
 		var ret:Dynamic = callOnScripts('onStartCountdown', null, true);
@@ -1272,6 +1287,15 @@ class PlayState extends MusicBeatState
 				var introAlts:Array<String> = introAssets.get(stageUI);
 				var antialias:Bool = (ClientPrefs.data.antialiasing && !isPixelStage);
 				var tick:Countdown = THREE;
+
+				#if sys
+				// [RSlice] CNE 脚本层：onCountdown(event) 可取消该次倒计时表现
+				if (backend.cne.script.CNEScriptHost.onCountdown(this, swagCounter))
+				{
+					swagCounter += 1;
+					return;
+				}
+				#end
 
 				switch (swagCounter)
 				{
@@ -1425,6 +1449,15 @@ class PlayState extends MusicBeatState
 
 	public dynamic function updateScoreText()
 	{
+		// [RSlice] botplay 下 FlxText 重建会在 draw 阶段上传文本纹理，高密度谱每秒多次更新易引发 20~100ms 卡顿;
+		// Less Bot Lag 开启时节流到 0.5s 刷新一次(内部评级/统计仍按 0.25s 实时计算)
+		if (cpuControlled && ClientPrefs.data.lessBotLag)
+		{
+			var nowStamp:Float = haxe.Timer.stamp();
+			if (nowStamp - botScoreTextAt < 0.5)
+				return;
+			botScoreTextAt = nowStamp;
+		}
 		if (ClientPrefs.data.scoreBarStyle == 'Custom')
 		{
 			var fmt:String = ClientPrefs.data.scoreTxtFormat;
@@ -1546,6 +1579,32 @@ class PlayState extends MusicBeatState
 		callOnScripts('onSkipDialogue', [dialogueCount]);
 		stagesFunc(function(stage:BaseStage) stage.onSkipDialogue(dialogueCount));
 	}
+
+	#if sys
+	// [RSlice] CNE 脚本层辅助入口：确保 strum 已生成（CNE 脚本可能跳过倒计时直接 startSong）
+	public function cneEnsureStrums():Void
+	{
+		if (playerStrums == null || playerStrums.length == 0)
+		{
+			generateStaticArrows(0);
+			generateStaticArrows(1);
+		}
+	}
+
+	// [RSlice] CNE 脚本层辅助入口：立即开始歌曲（跳过倒计时）
+	public function cneStartSong():Void
+	{
+		cneEnsureStrums();
+		if (!startedCountdown)
+		{
+			startedCountdown = true;
+			Conductor.songPosition = -Conductor.crochet * 5 + Conductor.offset;
+			moveCameraSection();
+		}
+		startingSong = true;
+		startSong();
+	}
+	#end
 
 	function startSong():Void
 	{
@@ -1734,6 +1793,10 @@ class PlayState extends MusicBeatState
 				}
 
 				var swagNote:Note = new Note(spawnTime, noteColumn, oldNote);
+				#if sys
+				// [RSlice] CNE 脚本层：onNoteCreation
+				backend.cne.script.CNEScriptHost.onNoteCreation(this, swagNote, gottaHitNote, swagNote.noteData);
+				#end
 				if (isPartsChart)
 				{
 					// Parts 谱 Total 口径 = 全部 Part 的堆叠密度之和（含对手侧），与 Raw 一致
@@ -1750,6 +1813,9 @@ class PlayState extends MusicBeatState
 
 				swagNote.scrollFactor.set();
 				unspawnNotes.push(swagNote);
+				#if sys
+				backend.cne.script.CNEScriptHost.onPostNoteCreation(this, swagNote);
+				#end
 				if (!isPartsChart)
 				{
 					var parentKey:Int = Math.round(spawnTime * 1000.0);
@@ -1771,6 +1837,9 @@ class PlayState extends MusicBeatState
 						oldNote = unspawnNotes[Std.int(unspawnNotes.length - 1)];
 
 						var sustainNote:Note = new Note(spawnTime + (curStepCrochet * susNote), noteColumn, oldNote, true);
+						#if sys
+						backend.cne.script.CNEScriptHost.onNoteCreation(this, sustainNote, gottaHitNote, sustainNote.noteData);
+						#end
 						sustainNote.animSuffix = swagNote.animSuffix;
 						sustainNote.mustPress = swagNote.mustPress;
 						sustainNote.gfNote = swagNote.gfNote;
@@ -1966,6 +2035,10 @@ class PlayState extends MusicBeatState
 		}
 
 		var babyArrow:StrumNote = new StrumNote(strumLineX, player==1 ? playerStrumLineY : strumLineY, i, player);
+		#if sys
+		// [RSlice] CNE 脚本层：onStrumCreation
+		backend.cne.script.CNEScriptHost.onStrumCreation(this, babyArrow, player, i);
+		#end
 		babyArrow.downScroll = ClientPrefs.data.downScroll;
 		if (!isStoryMode && !skipArrowStartTween)
 		{
@@ -2020,6 +2093,9 @@ class PlayState extends MusicBeatState
 
 override function openSubState(SubState:FlxSubState)
 {
+	#if sys
+	backend.cne.script.CNEScriptHost.onSubstateOpen(this, SubState);
+	#end
 	stagesFunc(function(stage:BaseStage) stage.openSubState(SubState));
 	if (paused)
 	{
@@ -2043,6 +2119,9 @@ public var canResync:Bool = true;
 override function closeSubState()
 {
 	super.closeSubState();
+	#if sys
+	backend.cne.script.CNEScriptHost.onSubstateClose(this, subState);
+	#end
 
 	stagesFunc(function(stage:BaseStage) stage.closeSubState());
 	if (paused)
@@ -2182,6 +2261,10 @@ var allowDebugKeys:Bool = true;
 
 override public function update(elapsed:Float)
 {
+	#if sys
+	// [RSlice] CNE 脚本层：PlayState 脚本 preUpdate/update + 原始事件 onEvent 时间轴
+	backend.cne.script.CNEScriptHost.onPlayStateUpdate(this, elapsed);
+	#end
 	if (Main.profileEnabled) profBegin();
 	if (!inCutscene && !paused && !freezeCamera)
 	{
@@ -2395,6 +2478,27 @@ override public function update(elapsed:Float)
 				if (startedCountdown)
 				{
 					var fakeCrochet:Float = (60 / SONG.bpm) * 1000;
+					// [RSlice] bot 命中提前量: 在真实判定窗口内小幅提前命中，吸收偶发系统卡顿(20~60ms)造成的延迟偏差;
+					// 判定公式/noteDiff 仍是真实值，不伪造任何偏差。
+					var botHalfFrame:Float = 0;
+					var botOffset:Float = 0;
+					if (cpuControlled)
+					{
+						var frameSongMs:Float = elapsed * 1000 * playbackRate;
+						if (frameSongMs > 0.001 && frameSongMs < 50)
+							botFrameEst = frameSongMs;
+						var keJudge:Bool = ClientPrefs.data.noteJudgment == 'KE';
+						var judgeWindow:Float = keJudge ? 45 * (Conductor.safeZoneOffset / 166) : ratingsData[0].hitWindow;
+						if (judgeWindow <= 0)
+							judgeWindow = 45;
+						var marvelOn:Bool = ClientPrefs.data.marvelousJudgement;
+						var baseLeadMs:Float = marvelOn ? Math.max(0, judgeWindow * 0.5 - 7) : judgeWindow * 0.55;
+						var maxEarlyMs:Float = marvelOn ? Math.max(0, judgeWindow * 0.5 - 2.5) : judgeWindow - 6;
+						var halfFrameCap:Float = Math.max(0, maxEarlyMs - baseLeadMs);
+						botHalfFrame = Math.min(botFrameEst * 0.5, halfFrameCap) + baseLeadMs;
+						botHalfFrame *= keJudge ? 1 : playbackRate;
+						botOffset = keJudge ? 0 : ClientPrefs.data.ratingOffset;
+					}
 					notes.forEachAlive(function(daNote:Note)
 					{
 						var strumGroup:FlxTypedGroup<StrumNote> = playerStrums;
@@ -2406,10 +2510,11 @@ override public function update(elapsed:Float)
 
 						if (daNote.mustPress)
 						{
+							// [RSlice] bot 在离目标时间最近的一帧命中（不再依赖 canBeHit 窗口以免漏音符）
 							if (cpuControlled
 								&& !daNote.blockHit
-								&& daNote.canBeHit
-								&& (daNote.isSustainNote || daNote.strumTime <= Conductor.songPosition))
+								&& !daNote.wasGoodHit
+								&& (daNote.isSustainNote || daNote.strumTime + botOffset <= Conductor.songPosition + botHalfFrame))
 							{
 								if (ClientPrefs.data.botMode == 'destroy')
 								{
@@ -2432,7 +2537,8 @@ override public function update(elapsed:Float)
 						// Kill extremely late notes and cause misses
 						if (Conductor.songPosition - daNote.strumTime > noteKillOffset)
 						{
-							if (daNote.mustPress && !cpuControlled && !daNote.ignoreNote && !endingSong && (daNote.tooLate || !daNote.wasGoodHit))
+							// [RSlice] botplay 下同样统计真实 Miss（未被命中而被销毁的玩家侧音符）
+							if (daNote.mustPress && !daNote.ignoreNote && !endingSong && (daNote.tooLate || !daNote.wasGoodHit))
 								noteMiss(daNote);
 
 							daNote.active = daNote.visible = false;
@@ -2472,6 +2578,9 @@ override public function update(elapsed:Float)
 
 	setOnScripts('botPlay', cpuControlled);
 	callOnScripts('onUpdatePost', [elapsed]);
+	#if sys
+	backend.cne.script.CNEScriptHost.onPlayStatePostUpdate(this, elapsed);
+	#end
 	if (Main.profileEnabled)
 	{
 		profMark(5);
@@ -2532,6 +2641,9 @@ function set_health(value:Float):Float // You can alter how icon animations work
 
 function openPauseMenu()
 {
+	#if sys
+	if (backend.cne.script.CNEScriptHost.onGamePause(this)) return;
+	#end
 	FlxG.camera.followLerp = 0;
 	persistentUpdate = false;
 	persistentDraw = true;
@@ -3100,6 +3212,10 @@ public var transitioning = false;
 
 public function endSong()
 {
+	#if sys
+	// [RSlice] CNE 脚本层：onSongEnd(event) 可取消结算（如播放结尾过场）
+	if (backend.cne.script.CNEScriptHost.onSongEnd(this)) return false;
+	#end
 	#if TOUCH_CONTROLS_ALLOWED
 	hitbox.visible = #if !android touchPad.visible = #end false;
 	#end
@@ -3457,6 +3573,7 @@ private function cachePopUpScore()
 
 private function popUpScore(note:Note = null):Void
 {
+	// 真实判定偏差：botplay 不篡改，命中时间由 bot 调度到最接近目标的一帧
 	var noteDiff:Float = Math.abs(note.strumTime - Conductor.songPosition + ClientPrefs.data.ratingOffset);
 	vocals.volume = 1;
 
@@ -3476,10 +3593,10 @@ private function popUpScore(note:Note = null):Void
 	}
 
 	var placement:Float = FlxG.width * 0.35;
-	var rating:FlxSprite = new FlxSprite();
+	var rating:FlxSprite = null;
 	var score:Int = 350;
 
-	var signedDiff:Float = cpuControlled ? 0 : (note.strumTime - Conductor.songPosition);
+	var signedDiff:Float = note.strumTime - Conductor.songPosition;
 	var keMode:Bool = ClientPrefs.data.noteJudgment == 'KE';
 	var ts:Float = Conductor.safeZoneOffset / 166;
 	var daRating:Rating;
@@ -3547,6 +3664,7 @@ private function popUpScore(note:Note = null):Void
 
 	if (doRatingPopup)
 	{
+		rating = new FlxSprite();
 		var ratingImg:String = (note.rating == 'marvelous') ? 'sick' : daRating.image;
 		rating.loadGraphic(Paths.image(uiPrefix + ratingImg + uiPostfix));
 		if (note.rating == 'marvelous') rating.color = 0xFF88EEFF;
@@ -3924,6 +4042,10 @@ private function keysCheck():Void
 
 function noteMiss(daNote:Note):Void
 { // You didn't hit the key and let it go offscreen, also used by Hurt Notes
+	#if sys
+	// [RSlice] CNE 脚本层：onPlayerMiss
+	if (daNote.mustPress) backend.cne.script.CNEScriptHost.onPlayerMiss(this, daNote, daNote.noteData);
+	#end
 	// Dupe note remove
 	notes.forEachAlive(function(note:Note)
 	{
@@ -4146,6 +4268,11 @@ public function goodNoteHit(note:Note):Void
 	var leData:Int = Math.round(Math.abs(note.noteData));
 	var leType:String = note.noteType;
 
+	#if sys
+	// [RSlice] CNE 脚本层：onPlayerHit
+	backend.cne.script.CNEScriptHost.onPlayerHit(this, note, '', note.mustPress, leData);
+	#end
+
 	var result:Dynamic = callOnLuas('goodNoteHitPre', [notes.members.indexOf(note), leData, leType, isSus]);
 	if (result != LuaUtils.Function_Stop && result != LuaUtils.Function_StopHScript && result != LuaUtils.Function_StopAll)
 		result = callOnHScript('goodNoteHitPre', [note]);
@@ -4220,7 +4347,8 @@ public function goodNoteHit(note:Note):Void
 		else if (!guitarHeroSustains)
 		{ // ? Legacy scoring for sustains
 			songScore += 125;
-			updateScoreText();
+			// [RSlice] botplay 高密度长条每秒数十段，逐段重建 scoreTxt(FlxText 位图) 会产生大量垃圾与 GPU 上传；交给 0.25s 节流刷新
+			if (!cpuControlled) updateScoreText();
 		}
 		var gainHealth:Bool = true; // prevent health gain, *if* sustains are treated as a singular note
 		if (guitarHeroSustains && note.isSustainNote)
@@ -4271,6 +4399,9 @@ public function spawnHoldSplashOnNote(note:Note)
 {
 	if (ClientPrefs.data.holdSplashAlpha <= 0)
 		return;
+	// [RSlice] Less Bot Lag 同时跳过长条溅射精灵/计时器创建(原实现只在描述中写了 splashes 但未生效)
+	if (cpuControlled && ClientPrefs.data.lessBotLag)
+		return;
 
 	if (note != null)
 	{
@@ -4308,6 +4439,9 @@ public function spawnNoteSplash(note:Note, strum:StrumNote)
 
 override function destroy()
 {
+	#if sys
+	backend.cne.script.CNEScriptHost.onPlayStateDestroy(this);
+	#end
 	if (psychlua.CustomSubstate.instance != null)
 	{
 		closeSubState();
@@ -4366,6 +4500,9 @@ override function stepHit()
 	lastStepHit = curStep;
 	setOnScripts('curStep', curStep);
 	callOnScripts('onStepHit');
+	#if sys
+	backend.cne.script.CNEScriptHost.onPlayStateStepHit(this, curStep);
+	#end
 }
 
 var lastBeatHit:Int = -1;
@@ -4377,6 +4514,9 @@ override function beatHit()
 		// trace('BEAT HIT: ' + curBeat + ', LAST HIT: ' + lastBeatHit);
 		return;
 	}
+	#if sys
+	backend.cne.script.CNEScriptHost.onPlayStateBeatHit(this, curBeat);
+	#end
 	// ? Camera zoom - V-Slice condition (based on zoom freq)
 	if (camZooming && FlxG.camera.zoom < 1.35 && ClientPrefs.data.camZooms && (curBeat % camZoomingFrequency) == 0)
 	{
@@ -4538,20 +4678,35 @@ public function initHScript(file:String)
 }
 #end
 
+// [RSlice] 脚本回调热路径复用只读默认数组: 原实现每次调用都 new [] / [Function_Continue],
+// 每帧 onUpdate/onUpdatePost/setOnScripts 会制造大量短命数组垃圾(GC 关闭时直接吃掉堆内存)。
+static final EMPTY_EXCLUSIONS:Array<String> = [];
+static final DEFAULT_EXCLUDE_VALUES:Array<Dynamic> = [LuaUtils.Function_Continue];
+
 public function callOnScripts(funcToCall:String, args:Array<Dynamic> = null, ignoreStops = false, exclusions:Array<String> = null,
 		excludeValues:Array<Dynamic> = null):Dynamic
 {
 	var returnVal:String = LuaUtils.Function_Continue;
+	var hasLua:Bool = false;
+	var hasHScript:Bool = false;
+	#if LUA_ALLOWED
+	hasLua = luaArray.length > 0;
+	#end
+	#if HSCRIPT_ALLOWED
+	hasHScript = hscriptArray.length > 0;
+	#end
+	if (!hasLua && !hasHScript) return returnVal;
+
 	if (args == null)
 		args = [];
 	if (exclusions == null)
-		exclusions = [];
+		exclusions = EMPTY_EXCLUSIONS;
 	if (excludeValues == null)
-		excludeValues = [LuaUtils.Function_Continue];
+		excludeValues = DEFAULT_EXCLUDE_VALUES;
 
-	var result:Dynamic = callOnLuas(funcToCall, args, ignoreStops, exclusions, excludeValues);
+	var result:Dynamic = hasLua ? callOnLuas(funcToCall, args, ignoreStops, exclusions, excludeValues) : null;
 	if (result == null || excludeValues.contains(result))
-		result = callOnHScript(funcToCall, args, ignoreStops, exclusions, excludeValues);
+		if (hasHScript) result = callOnHScript(funcToCall, args, ignoreStops, exclusions, excludeValues);
 	return result;
 }
 
@@ -4560,23 +4715,25 @@ public function callOnLuas(funcToCall:String, args:Array<Dynamic> = null, ignore
 {
 	var returnVal:String = LuaUtils.Function_Continue;
 	#if LUA_ALLOWED
+	if (luaArray.length == 0) return returnVal;
 	if (args == null)
 		args = [];
 	if (exclusions == null)
-		exclusions = [];
+		exclusions = EMPTY_EXCLUSIONS;
 	if (excludeValues == null)
-		excludeValues = [LuaUtils.Function_Continue];
+		excludeValues = DEFAULT_EXCLUDE_VALUES;
 
-	var arr:Array<FunkinLua> = [];
+	var arr:Array<FunkinLua> = null;
 	for (script in luaArray)
 	{
 		if (script.closed)
 		{
+			if (arr == null) arr = [];
 			arr.push(script);
 			continue;
 		}
 
-		if (exclusions.contains(script.scriptName))
+		if (exclusions.length > 0 && exclusions.contains(script.scriptName))
 			continue;
 
 		var myValue:Dynamic = script.call(funcToCall, args);
@@ -4592,10 +4749,13 @@ public function callOnLuas(funcToCall:String, args:Array<Dynamic> = null, ignore
 			returnVal = myValue;
 
 		if (script.closed)
+		{
+			if (arr == null) arr = [];
 			arr.push(script);
+		}
 	}
 
-	if (arr.length > 0)
+	if (arr != null)
 		for (script in arr)
 			luaArray.remove(script);
 	#end
@@ -4608,20 +4768,19 @@ public function callOnHScript(funcToCall:String, args:Array<Dynamic> = null, ?ig
 	var returnVal:String = LuaUtils.Function_Continue;
 
 	#if HSCRIPT_ALLOWED
-	if (exclusions == null)
-		exclusions = new Array();
-	if (excludeValues == null)
-		excludeValues = new Array();
-	excludeValues.push(LuaUtils.Function_Continue);
-
 	var len:Int = hscriptArray.length;
 	if (len < 1)
 		return returnVal;
 
+	if (exclusions == null)
+		exclusions = EMPTY_EXCLUSIONS;
+	if (excludeValues == null)
+		excludeValues = DEFAULT_EXCLUDE_VALUES;
+
 	for (script in hscriptArray)
 	{
 		@:privateAccess
-		if (script == null || !script.exists(funcToCall) || exclusions.contains(script.origin))
+		if (script == null || !script.exists(funcToCall) || (exclusions.length > 0 && exclusions.contains(script.origin)))
 			continue;
 
 		try
@@ -4630,6 +4789,7 @@ public function callOnHScript(funcToCall:String, args:Array<Dynamic> = null, ?ig
 			var myValue:Dynamic = callValue.returnValue;
 
 			if ((myValue == LuaUtils.Function_StopHScript || myValue == LuaUtils.Function_StopAll)
+				&& myValue != LuaUtils.Function_Continue
 				&& !excludeValues.contains(myValue)
 				&& !ignoreStops)
 			{
@@ -4637,7 +4797,7 @@ public function callOnHScript(funcToCall:String, args:Array<Dynamic> = null, ?ig
 				break;
 			}
 
-			if (myValue != null && !excludeValues.contains(myValue))
+			if (myValue != null && myValue != LuaUtils.Function_Continue && !excludeValues.contains(myValue))
 				returnVal = myValue;
 		}
 		catch (e:Dynamic)
@@ -4653,7 +4813,7 @@ public function callOnHScript(funcToCall:String, args:Array<Dynamic> = null, ?ig
 public function setOnScripts(variable:String, arg:Dynamic, exclusions:Array<String> = null)
 {
 	if (exclusions == null)
-		exclusions = [];
+		exclusions = EMPTY_EXCLUSIONS;
 	setOnLuas(variable, arg, exclusions);
 	setOnHScript(variable, arg, exclusions);
 }
@@ -4661,11 +4821,12 @@ public function setOnScripts(variable:String, arg:Dynamic, exclusions:Array<Stri
 public function setOnLuas(variable:String, arg:Dynamic, exclusions:Array<String> = null)
 {
 	#if LUA_ALLOWED
+	if (luaArray.length == 0) return;
 	if (exclusions == null)
-		exclusions = [];
+		exclusions = EMPTY_EXCLUSIONS;
 	for (script in luaArray)
 	{
-		if (exclusions.contains(script.scriptName))
+		if (exclusions.length > 0 && exclusions.contains(script.scriptName))
 			continue;
 
 		script.set(variable, arg);
@@ -4676,11 +4837,12 @@ public function setOnLuas(variable:String, arg:Dynamic, exclusions:Array<String>
 public function setOnHScript(variable:String, arg:Dynamic, exclusions:Array<String> = null)
 {
 	#if HSCRIPT_ALLOWED
+	if (hscriptArray.length == 0) return;
 	if (exclusions == null)
-		exclusions = [];
+		exclusions = EMPTY_EXCLUSIONS;
 	for (script in hscriptArray)
 	{
-		if (exclusions.contains(script.origin))
+		if (exclusions.length > 0 && exclusions.contains(script.origin))
 			continue;
 
 		script.set(variable, arg);
@@ -4767,10 +4929,13 @@ Destroyed: ' + botDestroyedNotes;
 			if (showSidebar)
 			{
 				noteSidebarAccum += elapsed;
-				if (noteSidebarAccum >= 0.1)
+				// [RSlice] 侧边栏 FlxText 每 0.1s 重建会频繁上传文本纹理(大数字/多行时易卡顿)，降为 0.5s 且变化时才重绘
+				if (noteSidebarAccum >= 0.5)
 				{
 					noteSidebarAccum = 0;
-					noteSidebarTxt.text = buildNoteSidebarText();
+					var sidebarStr:String = buildNoteSidebarText();
+					if (noteSidebarTxt.text != sidebarStr)
+						noteSidebarTxt.text = sidebarStr;
 				}
 			}
 		}

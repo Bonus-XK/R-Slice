@@ -854,11 +854,11 @@ class FlxGame extends Sprite
 		return getTimer() - _startTime;
 	}
 
-	/** [RSlice] 亚毫秒精度时钟(毫秒)。 */
+	/** [RSlice] 亚毫秒精度时钟(毫秒)。haxe.Timer.stamp() 实际是整毫秒粒度, 改用 hxcpp 的 __time_stamp()。 */
 	inline function getHiResTicks():Float
 	{
 		#if sys
-		return haxe.Timer.stamp() * 1000.0;
+		return backend.HRTime.seconds() * 1000.0;
 		#else
 		return getTicks();
 		#end

@@ -25,6 +25,19 @@ class Paths
 		#if MODS_ALLOWED
 		if (modsAllowed)
 		{
+			#if sys
+			// [RSlice] CNE 模组兼容：songs/ 下的 Inst/Voices 预加载走 CNE 布局
+			if (parentfolder == 'songs' && backend.cne.CNECompat.isCurrentModCNE())
+			{
+				var cneKey:String = file;
+				if (cneKey.toLowerCase().endsWith('.ogg')) cneKey = cneKey.substr(0, cneKey.length - 4);
+				if (cneKey.endsWith('/Inst') || cneKey.indexOf('/Voices') >= 0)
+				{
+					var cneAudio = backend.cne.CNECompat.findCNEAudio(Mods.currentModDirectory, cneKey);
+					if (cneAudio != null) return cneAudio;
+				}
+			}
+			#end
 			var customFile:String = file;
 			if (parentfolder != null)
 				customFile = '$parentfolder/$file';
@@ -185,6 +198,16 @@ class Paths
 			if (parentFolder == 'songs')
 				modKey = 'songs/$key';
 
+			#if sys
+			// [RSlice] CNE 模组兼容：songs/ 下的 Inst/Voices 走 CNE 布局匹配
+			if (parentFolder == 'songs' && backend.cne.CNECompat.isCurrentModCNE())
+			{
+				var cneKey:String = key;
+				if (cneKey.toLowerCase().endsWith('.ogg')) cneKey = cneKey.substr(0, cneKey.length - 4);
+				if (backend.cne.CNECompat.findCNEAudio(Mods.currentModDirectory, cneKey) != null) return true;
+			}
+			#end
+
 			for (mod in Mods.getGlobalMods())
 				if (NativeFileSystem.exists(mods('$mod/$modKey')))
 					return true;
@@ -294,6 +317,17 @@ class Paths
 
 	public static function returnSound(key:String, ?path:String, ?modsAllowed:Bool = true, ?beepOnNull:Bool = true)
 	{
+		// [RSlice] CNE 模组兼容：当前 mod 为 CNE 时优先使用 CNE 音频布局
+		#if sys
+		#if MODS_ALLOWED
+		if (backend.cne.CNECompat.isCurrentModCNE())
+		{
+			var cneAudio = backend.cne.CNECompat.findCNEAudio(Mods.currentModDirectory, key);
+			if (cneAudio != null)
+				return CacheSystem.loadSound(cneAudio, beepOnNull, '$key, PATH: $path');
+		}
+		#end
+		#end
 		var file:String = getPath(Language.getFileTranslation(key) + '.$SOUND_EXT', SOUND, path, modsAllowed);
 		return CacheSystem.loadSound(file, beepOnNull, '$key, PATH: $path');
 	}

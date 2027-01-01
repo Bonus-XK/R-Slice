@@ -113,6 +113,9 @@ import states.InitState;
 	// When enabled, remove the FPS cap by driving the stage at a very high rate.
 	// Only meaningful on desktop where vsync is off and the hardware can keep up.
 	public var uncapFramerate:Bool = false;
+	// [RSlice] 高清渲染：开启 = 原生 Retina/HiDPI 分辨率(2x, 清晰但填充/交换开销约 4 倍)；
+	// 关闭 = 1x 高性能模式(画面略糊, 帧率大幅提升, 窗口最大化/录屏时尤其明显)。修改后需重启生效。
+	public var highDPIRender:Bool = true;
 	public var camZooms:Bool = true;
 	public var hideHud:Bool = false;
 
@@ -384,6 +387,7 @@ class ClientPrefs {
 		if(data.framerate < 30) data.framerate = 30;
 		if(data.framerate > 100000) data.framerate = 100000;
 		applyFramerate();
+		applyHighDPIRenderMode();
 		#else
 		if(data.framerate > FlxG.drawFramerate)
 		{
@@ -454,6 +458,23 @@ class ClientPrefs {
 		if(target < 30) target = 30;
 		FlxG.updateFramerate = target;
 		FlxG.drawFramerate = target;
+		#end
+	}
+
+	/**
+	 * [RSlice] 高清渲染开关 → 可执行文件旁 meteoric_dpi_mode.txt
+	 * ('1' = 2x 高清 / '0' = 1x 高性能)，由 lime 原生层在创建窗口时读取(SDL_WINDOW_HIGH_PIXEL_DENSITY)。
+	 * 修改后需重启游戏生效。
+	 */
+	public static function applyHighDPIRenderMode()
+	{
+		#if (sys && !mobile)
+		try
+		{
+			var modeFile:String = haxe.io.Path.directory(Sys.programPath()) + '/meteoric_dpi_mode.txt';
+			sys.io.File.saveContent(modeFile, data.highDPIRender ? '1' : '0');
+		}
+		catch (e:Dynamic) {}
 		#end
 	}
 

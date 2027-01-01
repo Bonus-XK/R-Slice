@@ -806,7 +806,13 @@ class LoadingState extends MusicBeatState
 		try
 		{
 			var path:String = Paths.getPath('characters/$char.json', TEXT);
-			var character:Dynamic = Json.parse(NativeFileSystem.getContent(path));
+			var character:Dynamic = null;
+			#if sys
+			// [RSlice] CNE 模组兼容：优先从 CNE 角色 XML 读取预加载信息
+			var cneXml = backend.cne.CNECharacter.findCharacterXml(char);
+			if (cneXml != null) character = backend.cne.CNECharacter.toCharacterFile(cneXml, char, false);
+			#end
+			if (character == null) character = Json.parse(NativeFileSystem.getContent(path));
 
 			var isAnimateAtlas:Bool = false;
 			var img:String = character.image;

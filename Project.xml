@@ -319,6 +319,11 @@
 	<!--Used
 	for crash handler-->
 	<section if="cpp">
+		<!-- [RSlice] 关闭 GC 的大谱面(如 Parts 12B)堆内存会持续增长：默认 Immix 块 id 只有 16 位(约 2GB 上限)，
+		     开启 BIG_BLOCKS 改为 32 位块 id 并放宽无空闲块时的误触发回收(配合 .haxelib/hxcpp/.../Immix.cpp
+		     中 mFreeBlocks.safeReserveExtra 修复)，避免大谱面运行中被强制全量 GC 造成百毫秒级停顿。
+		     注意：切换该宏后需删除 export/release/macos/obj 干净重编 C++。 -->
+		<haxedef name="HXCPP_GC_BIG_BLOCKS" />
 		<!-- !DO NOT ENABLE THIS -->
 		<!-- <haxedef name="HXCPP_GC_MOVING" unless="HXCPP_TRACY_MEMORY"/> -->
 		<!-- This will break the GC and delete textures on it's own-->

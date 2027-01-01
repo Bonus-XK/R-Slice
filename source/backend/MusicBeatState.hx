@@ -147,6 +147,10 @@ class MusicBeatState extends FlxState
 	override function update(elapsed:Float)
 	{
 		//everyStep();
+		#if sys
+		// [RSlice] CNE 状态脚本（非 PlayState）：preUpdate/update/postUpdate
+		backend.cne.script.CNEScriptHost.onAnyStateUpdate(this, elapsed);
+		#end
 		var oldStep:Int = curStep;
 		timePassedOnState += elapsed;
 
